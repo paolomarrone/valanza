@@ -1,47 +1,34 @@
 #!/bin/bash
 set -euo pipefail
 
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && ! $2 =~ ^[1-9][0-9]*$ ]]; then
+	echo "Usage: $0 DATA_FILE [DAYS]" >&2
+	exit 1
+fi
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DAYS=${2:-+1}
 
-DATA_FILE=$1
-DAYS=${2:-}
-
-if [ ! -f "$DATA_FILE" ]; then
-	echo "Error: $DATA_FILE not found"
-	exit 1
-fi
-
-if [ -n "$DAYS" ] && ! [[ "$DAYS" =~ ^[1-9][0-9]*$ ]]; then
-	echo "Error: DAYS must be a positive integer"
-	exit 1
-fi
-
-if [ -d "/dev/shm" ]; then
-	RAM_DIR="/dev/shm/$(basename "$0")_$$"
+if [[ -w /dev/shm ]]; then
+	tmp=/dev/shm
 else
-	RAM_DIR="/tmp/$(basename "$0")_$$"
+	tmp=/tmp
 fi
 
-mkdir -p "$RAM_DIR"
-trap 'rm -rf -- "$RAM_DIR"' EXIT
+dir=$(mktemp -d "$tmp/valanza.XXXXXXXX")
+trap 'rm -r -- "$dir"' EXIT
+mkfifo "$dir"/{data,avg,lp1}
 
-mkfifo "$RAM_DIR/dates" "$RAM_DIR/int" "$RAM_DIR/avg" "$RAM_DIR/lp1"
-
-cat "$DATA_FILE" \
-	| "$SCRIPT_DIR/interpolate_lin.R" \
-	| { [ -n "$DAYS" ] && tail -n "$DAYS" || cat; } \
+"$SCRIPT_DIR/interpolate_lin.R" < "$1" \
 	| tee \
-		>(cut -d' ' -f1                                 > "$RAM_DIR/dates") \
-		>(cut -d' ' -f2                                 > "$RAM_DIR/int")   \
-		>("$SCRIPT_DIR/mov_avg.awk" -v col=2 -v win=11  > "$RAM_DIR/avg")   \
-		>("$SCRIPT_DIR/lp1.awk"     -v col=2            > "$RAM_DIR/lp1")   \
-		> /dev/null &
+		>("$SCRIPT_DIR/mov_avg.awk" -v col=2 -v win=11 > "$dir/avg") \
+		>("$SCRIPT_DIR/lp1.awk"     -v col=2           > "$dir/lp1") \
+		> "$dir/data" &
 
-paste -d " " \
-	<(cat "$RAM_DIR/dates") \
-	<(cat "$RAM_DIR/int")   \
-	<(cat "$RAM_DIR/avg")   \
-	<(cat "$RAM_DIR/lp1")   \
-	> "$RAM_DIR/all.txt"
+paste -d ' ' \
+	<(cat "$dir/data") \
+	<(cat "$dir/avg")  \
+	<(cat "$dir/lp1")  \
+	| tail -n "$DAYS" > "$dir/all"
 
-gnuplot -e "datafile='$RAM_DIR/all.txt'" -persist "$SCRIPT_DIR/plot.gp"
+gnuplot -persist -c "$SCRIPT_DIR/plot.gp" "$dir/all" < "$1"

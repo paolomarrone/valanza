@@ -1,62 +1,43 @@
 #!/usr/bin/env rc
 
+if(! ~ $#* 1 2 || ~ $2 '' 0* *[~0-9]*) {
+	echo 'Usage:' $0 'DATA_FILE [DAYS]' >[1=2]
+	exit 1
+}
+
+ifs = '
+'
 SCRIPT_DIR = `{dirname `{realpath $0}}
+DAYS = +1
+if(~ $#* 2) DAYS = $2
 
-if(~ $#* 0) {
-	echo 'Error: DATA_FILE not provided.'
-	exit 'missing argument'
-}
-DATA_FILE = $1
-DAYS = ''
-if(! ~ $#* 1) {
-	DAYS = $2
+if(test -w /dev/shm) {
+	tmp = /dev/shm
+} else {
+	tmp = /tmp
 }
 
-if(! test -f $DATA_FILE) {
-	echo 'Error:' $DATA_FILE 'not found'
-	exit 'file not found'
+dir = `{mktemp -d $tmp/valanza.XXXXXXXX}
+if(! ~ $bqstatus 0) exit 1
+
+fn sigexit {
+	result = $status
+	rm -r -- $dir
+	exit $result
 }
 
-if(! ~ $DAYS '') {
-	if(! ~ $DAYS [1-9][0-9]*) {
-		echo 'Error: DAYS must be a positive integer'
-		exit 'invalid DAYS'
-	}
-}
+mkfifo $dir/^(data avg lp1) || exit 1
 
-RAM_DIR = /tmp/`{basename $0}^$pid
-if(test -d /dev/shm) {
-	RAM_DIR = /dev/shm/`{basename $0}^$pid
-}
-
-mkdir -p $RAM_DIR
-
-fn cleanup {
-	rm -rf -- $RAM_DIR
-}
-
-mkfifo $RAM_DIR/^(dates int avg lp1)
-
-cat $DATA_FILE \
-	| $SCRIPT_DIR^'/interpolate_lin.R' \
-	| {
-		if(! ~ $DAYS '') tail -n $DAYS
-		if(~ $DAYS '') cat
-	  } \
+$SCRIPT_DIR/interpolate_lin.R < $1 \
 	| tee \
-		>{cut -d' ' -f1                                     > $RAM_DIR/dates} \
-		>{cut -d' ' -f2                                     > $RAM_DIR/int}   \
-		>{$SCRIPT_DIR^'/mov_avg.awk' -v 'col=2' -v 'win=11' > $RAM_DIR/avg}   \
-		>{$SCRIPT_DIR^'/lp1.awk'     -v 'col=2'             > $RAM_DIR/lp1}   \
-		> /dev/null &
+		>{$SCRIPT_DIR/mov_avg.awk -v 'col=2' -v 'win=11' > $dir/avg} \
+		>{$SCRIPT_DIR/lp1.awk     -v 'col=2'             > $dir/lp1} \
+		> $dir/data &
 
 paste -d ' ' \
-	<{cat $RAM_DIR/dates} \
-	<{cat $RAM_DIR/int}   \
-	<{cat $RAM_DIR/avg}   \
-	<{cat $RAM_DIR/lp1}   \
-	> $RAM_DIR/all.txt
+	<{cat $dir/data} \
+	<{cat $dir/avg}  \
+	<{cat $dir/lp1}  \
+	| tail -n $DAYS > $dir/all || exit 1
 
-gnuplot -e 'datafile='''^$RAM_DIR/all.txt^'''' -persist $SCRIPT_DIR^'/plot.gp'
-
-cleanup
+gnuplot -persist -c $SCRIPT_DIR/plot.gp $dir/all < $1
