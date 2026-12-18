@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="valanza.svg" alt="Valanza logo">
+</p>
+
 # Valanza
 
 A weight tracking and analysis tool built the UNIX way: small, composable programs working together through pipes.
