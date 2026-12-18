@@ -15,43 +15,49 @@ This might evolve into a UNIX-style calc alternative how-to.
 - bash
 - R
 - awk
-- gnuplot
+- gnuplot 5+
 - rc (optional)
 
 ## Usage
 
-```bash
-./valanza.sh weight.txt
-```
+In `weight.txt`, enter one weight in kilograms per date.
 
-or keep only the last `DAYS` interpolated entries:
-
-```bash
-./valanza.sh weight.txt DAYS
-```
-
-or
-
-```bash
-./valanza.rc weight.txt
+```text
+2026-01-01 81.2
+2026-01-03 81.6
 ```
 
 ```bash
-./valanza.rc weight.txt DAYS
+./valanza.sh weight.txt       # full history
+./valanza.sh weight.txt 30    # last 30 days
 ```
 
-## How It Works
+`valanza.rc` takes the same arguments.
 
-1. **interpolate_lin.R** - Fills gaps in weight data
-2. **mov_avg.awk** - Computes moving average
-3. **lp1.awk** - Applies first-order low-pass filter
-4. **gnuplot** - Visualizes all signals
+## How it works
 
-Data flows through named pipes in RAM (when possible). Process substitution splits the stream into parallel filters, then `paste` recombines them.
+1. **interpolate_lin.R** fills missing days by linear interpolation.
+2. **mov_avg.awk** computes an 11-day moving average.
+3. **lp1.awk** applies a first-order low-pass filter.
+4. **gnuplot** plots the measurements and all three curves.
 
-## screenshot
+`tee` copies the daily weights to both filters, which run in parallel via
+process substitution. `paste` reads from three named pipes (`data`, `avg` and
+`lp1`) and joins the results by row.
 
-![alt text](screenshot.png "A screenshot")
+```text
+weight.txt ──┬── interpolate_lin.R ── tee ─┬─────────────── data ─┐
+             │                             ├─ mov_avg.awk ── avg ─┼── paste
+             │                             └─ lp1.awk ────── lp1 ─┘     │
+             │                                                          ▼
+             └─────────────────────────────▶ gnuplot ◀───── all ───── tail
+```
+
+Both filters use the full history before `tail` selects the requested days.
+Gnuplot draws the curves from the temporary file `all` (in RAM when possible)
+and reads the measured points directly from `weight.txt`.
+
+![Measured weights, linear interpolation and both filters](screenshot.png)
 
 ## License
 
